@@ -1,0 +1,7 @@
+.env
+state.json
+state.tmp
+bridge.log
+run/
+vitrina/
+__pycache__/
