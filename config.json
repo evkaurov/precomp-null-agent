@@ -2,5 +2,7 @@
  "channel_id": -1005880305875,
  "group_id": -1005702490924,
  "channel_title": "Precomp_Null",
- "bots": {}
+ "bots": {
+  "Eugene Kaurov_Null": "kaurov_null_bot"
+ }
 }
