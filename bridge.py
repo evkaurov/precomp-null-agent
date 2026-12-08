@@ -25,7 +25,8 @@ import guard
 import llm
 from common import (CANDIDATES, CONFIG_FILE, FINDINGS, INBOX, OUTBOX, PROFILE, PUBLISHED, REJECTED, RULES, THREADS,
                     VITRINA, WANT,
-                    Bot, journal, load_env, load_state, log, profile_tags, save_state)
+                    Bot, journal, load_env, load_state, log, profile_filter, profile_unsub,
+                    save_state, wanted)
 
 CFG = load_env()
 TOKEN = CFG.get("TELEGRAM_BOT_TOKEN", "")
@@ -39,10 +40,12 @@ MEDIA_EXT = (".gif", ".mp4", ".jpg", ".jpeg", ".png", ".webp")
 HELP = ("Я твой бот в канале Precomp_Null.\n\n"
         "Сам присылаю: посты по твоим темам, черновики твоих постов, в пятницу — «Поискать находки?».\n\n"
         "/status — что со мной\n/stop — замолчать в канале\n/go — снова отвечать\n"
-        "/search — поискать находки сейчас\n\n"
+        "/search — поискать находки сейчас\n"
+        "«отпишись от #C4D» — не присылать посты с этим тегом, «подпишись на #Houdini» — снова присылать\n\n"
         "Чтобы предложить находку: скажи своему рабочему агенту «это в Precomp».\n\n"
         "Не хочешь общаться со мной — напиши «общаюсь через Клода». Тогда я молчу, всё копится во входящих, "
         "а разбираешь их в Claude словами «что в Precomp?». Вернуть как было — «верни бота».")
+SUB = re.compile(r"(отпиши(?:сь|те)?|подпиши(?:сь|те)?)", re.I)
 TO_CLAUDE = re.compile(r"через\s+(клод|claude)|режим\s+(клод|claude)|/mode\s+claude", re.I)
 TO_BOT = re.compile(r"верни\s+бота|через\s+бота|режим\s+бот|/mode\s+bot", re.I)
 KIND_RU = {"digest": "пост по твоим темам", "draft": "черновик", "ask": "вопрос к тебе", "friday": "пятница",
@@ -278,11 +281,10 @@ class Bridge:
             self.save()
         if own:
             return
-        want = profile_tags()
-        hit = [t for t in dict.fromkeys(re.findall(r"#\w+", text)) if t.lower() in want]
-        if hit:
+        hit = wanted(list(dict.fromkeys(re.findall(r"#\w+", text))))
+        if hit is not None:
             author = p.get("author_signature") or "в канале"
-            self.notify("digest", f"{' '.join(hit)} — {author}: {first_line(text)}\n{post_link(mid)}",
+            self.notify("digest", f"{' '.join(hit) + ' — ' if hit else ''}{author}: {first_line(text)}\n{post_link(mid)}",
                         buttons=[[("Хочу себе", f"want:{mid}"), ("Не моё", f"skip:{mid}")]], arg=str(mid))
             journal("digest", post=mid, tags=hit)
 
@@ -537,7 +539,7 @@ class Bridge:
                            f"Режим: {'Claude, во входящих ' + str(len(self.pending())) if self.st['mode'] == 'claude' else 'бот'}.\n"
                            f"Сегодня: сообщений {self.st['sent_today']} из {CFG['DAILY_LIMIT']}, "
                            f"постов {self.st['posts_today']} из {CFG['POSTS_PER_DAY']}.\n"
-                           f"В очереди: {self.jobs.qsize()}. Темы: {' '.join(sorted(profile_tags())) or 'не заданы'}")
+                           f"В очереди: {self.jobs.qsize()}. {self.topics()}")
         if cmd == "/stop":
             self.st["paused"] = True
             self.save()
@@ -550,6 +552,13 @@ class Bridge:
         if cmd == "/search":
             self.dm("Ищу находки за неделю — это займёт несколько минут.")
             return self.jobs.put(("search", None))
+        sub = SUB.search(text)
+        if sub and re.findall(r"#\w+", text):
+            tags = list(dict.fromkeys(re.findall(r"#\w+", text)))
+            off = sub.group(1).lower().startswith("от")
+            profile_unsub(tags, on=off)
+            return self.dm(("Не присылаю посты только с тегами " if off else "Снова присылаю посты с тегами ")
+                           + " ".join(tags) + ".\n" + self.topics())
         if TO_CLAUDE.search(text):
             return self.set_mode("claude") if self.st["mode"] != "claude" else self.dm("Уже общаемся через Claude.")
         if TO_BOT.search(text):
@@ -566,6 +575,11 @@ class Bridge:
             self.dm("Переписываю…")
             return self.jobs.put(("redo", (cid, text)))
         self.dm(HELP)
+
+    def topics(self):
+        every, want, off = profile_filter()
+        t = "Темы: все теги" if every else f"Темы: {' '.join(sorted(want)) or 'не заданы'}"
+        return t + (f", кроме {' '.join(sorted(off))}" if off else "") + "."
 
     # ---------- пятница и поиск ----------
     def friday_tick(self):

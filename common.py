@@ -144,5 +144,55 @@ def tags_of(text):
     return {t.lower() for t in re.findall(r"#[\w]+", text or "")}
 
 
+def _section(text, name):
+    m = re.search(rf"^##\s*{name}[^\n]*\n(.*?)(?=^##\s|\Z)", text, re.M | re.S)
+    return m.group(1) if m else ""
+
+
+def profile_filter():
+    """(все_теги, нужные теги, отписка). «все» в разделе «Теги» — присылать посты по всем тегам."""
+    text = PROFILE.read_text(encoding="utf-8") if PROFILE.exists() else ""
+    tags = _section(text, "Теги")
+    every = bool(re.search(r"(?<![#\w])все(?!\w)", re.sub(r"#\w+", "", tags).lower()))
+    return every, tags_of(tags), tags_of(_section(text, "Не присылать"))
+
+
 def profile_tags():
-    return tags_of(PROFILE.read_text(encoding="utf-8")) if PROFILE.exists() else set()
+    return profile_filter()[1]
+
+
+def wanted(post_tags):
+    """Теги поста, по которым его стоит прислать хозяину; None — не присылать."""
+    every, want, off = profile_filter()
+    if every:
+        left = [t for t in post_tags if t.lower() not in off]
+        return left if left or not post_tags else None
+    hit = [t for t in post_tags if t.lower() in want and t.lower() not in off]
+    return hit or None
+
+
+def profile_unsub(tags, on=True):
+    """on=True — отписаться от тегов, False — подписаться снова. Правит раздел «Не присылать» (и «Теги»)."""
+    text = PROFILE.read_text(encoding="utf-8")
+    off = [t for t in re.findall(r"#\w+", _section(text, "Не присылать"))]
+    low = {t.lower() for t in tags}
+    off = [t for t in off if t.lower() not in low] + (list(tags) if on else [])
+    body = (" ".join(dict.fromkeys(off)) or "—") + "\n\n"
+    if re.search(r"^##\s*Не присылать", text, re.M):
+        text = re.sub(r"(^##\s*Не присылать[^\n]*\n)(.*?)(?=^##\s|\Z)",
+                      lambda m: m.group(1) + "\n" + body, text, flags=re.M | re.S)
+    else:
+        text = text.rstrip() + "\n\n## Не присылать\n\n" + body
+    every, want, _ = profile_filter()
+    if on and not every:  # отписка в режиме «мои теги» — убрать тег из «Теги»
+        text = re.sub(r"(^##\s*Теги[^\n]*\n)(.*?)(?=^##\s|\Z)",
+                      lambda m: m.group(1) + re.sub(r"#\w+", lambda t: "" if t.group(0).lower() in low
+                                                    else t.group(0), m.group(2)).replace("  ", " "),
+                      text, count=1, flags=re.M | re.S)
+    if not on and not every:  # подписка в режиме «мои теги» — добавить тег в «Теги»
+        add = [t for t in tags if t.lower() not in want]
+        if add:
+            text = re.sub(r"(^##\s*Теги[^\n]*\n)(.*?)(?=^##\s|\Z)",
+                          lambda m: m.group(1) + m.group(2).rstrip() + " " + " ".join(add) + "\n\n",
+                          text, count=1, flags=re.M | re.S)
+    PROFILE.write_text(text, encoding="utf-8")
