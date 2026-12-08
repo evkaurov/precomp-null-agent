@@ -68,7 +68,7 @@ def post_link(mid):
 def first_line(text):
     for line in (text or "").splitlines():
         if line.strip():
-            return line.strip()[:120]
+            return line.strip().replace("**", "")[:120]
     return "(без текста)"
 
 
@@ -120,9 +120,9 @@ class Bridge:
         self.save()
 
     # ---------- личка ----------
-    def dm(self, text, buttons=None, media=None):
+    def dm(self, text, buttons=None, media=None, md=False):
         try:
-            return self.bot.send(OWNER, text, buttons=buttons, media=media)
+            return self.bot.send(OWNER, text, buttons=buttons, media=media, md=md)
         except Exception as e:
             log("DM ERROR", e)
 
@@ -141,7 +141,7 @@ class Bridge:
             journal("inbox", id=iid, what=kind)
             return None
         if kind == "draft":  # текст поста (с гифкой) и отдельным сообщением — проверка с кнопками
-            self.dm(text, media=media) if media and len(text) <= 1024 else self.dm(text)
+            self.dm(text, media=media, md=True) if media and len(text) <= 1024 else self.dm(text, md=True)
             return self.dm(check, buttons=buttons)
         msg = self.dm(text, buttons=buttons, media=media)
         if kind == "ask" and msg:
@@ -453,7 +453,7 @@ class Bridge:
             return
         media = next((p for p in sorted(d.iterdir()) if p.suffix.lower() in MEDIA_EXT), None)
         self.wait_gap()
-        sent = self.bot.send(CHANNEL, text, media=media if media and len(text) <= 1024 else None)
+        sent = self.bot.send(CHANNEL, text, media=media if media and len(text) <= 1024 else None, md=True)
         mid = sent["message_id"]
         with self.lock:
             self.st["own_posts"][str(mid)] = {"title": first_line(text), "cand": name}

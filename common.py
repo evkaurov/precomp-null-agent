@@ -1,4 +1,5 @@
 """Общее для моста Precomp_Null: настройки, пути, Bot API, журнал, состояние."""
+import html
 import json
 import os
 import re
@@ -108,6 +109,12 @@ def save_state(state):
     log("STATE не сохранился: файл занят")
 
 
+def md_html(text):
+    """**жирный** из post.md → HTML Телеграма; остальное экранируется."""
+    t = html.escape(text or "", quote=False)
+    return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t, flags=re.S)
+
+
 class Bot:
     def __init__(self, token: str):
         self.base = f"https://api.telegram.org/bot{token}/"
@@ -121,9 +128,11 @@ class Bot:
             raise RuntimeError(f"{method}: {j.get('description')}")
         return j["result"]
 
-    def send(self, chat_id, text, reply_to=None, buttons=None, quiet=False, media=None):
+    def send(self, chat_id, text, reply_to=None, buttons=None, quiet=False, media=None, md=False):
         """Текст или медиа с подписью. buttons — [[(текст, data), ...], ...]. Возвращает message."""
-        p = dict(chat_id=chat_id, disable_notification=quiet or None)
+        p = dict(chat_id=chat_id, disable_notification=quiet or None, parse_mode="HTML" if md else None)
+        if md:
+            text = md_html(text)
         if reply_to:
             p["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
         if buttons:
